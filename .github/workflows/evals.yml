@@ -1,0 +1,58 @@
+name: evals
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: "Name for this run (e.g. baseline, prompt-v2)"
+        default: "ci"
+      repeats:
+        description: "Run each case N times"
+        default: "1"
+      model:
+        description: "Model the concierge runs on"
+        default: "claude-sonnet-5-5"
+
+jobs:
+  offline:
+    # Retrieval tests and checker unit tests: no API key, runs on every push.
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt -r evals/requirements.txt
+      - run: pytest evals -q
+
+  llm-eval:
+    # Full eval with the LLM judge. Start it by hand: Actions → evals → Run workflow.
+    # Needs the repository secret ANTHROPIC_API_KEY.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt -r evals/requirements.txt
+      - name: Run eval
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LABEL: ${{ inputs.label }}
+          REPEATS: ${{ inputs.repeats }}
+          MODEL: ${{ inputs.model }}
+        run: python -m evals.run --label "$LABEL" --repeats "$REPEATS" --model "$MODEL"
+      - name: Add report to the run summary
+        if: always()
+        run: cat evals/reports/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report-${{ inputs.label }}
+          path: evals/reports/

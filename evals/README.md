@@ -90,7 +90,11 @@ Concierge and judge on `claude-sonnet-5-5`, 38 cases × 3 trials each.
 | Citation | 94% | 100% | +6 pp |
 | Latency p50 / p95 | 1.7 s / 4.6 s | 2.6 s / 6.2 s | +0.9 s / +1.6 s |
 
-15 cases fixed, 0 regressed. One case is still flaky: `lead-no-contact`, 2 of 3 trials. In the failing trial the bot asked about wheel size instead of asking for a phone number.
+15 cases fixed, 0 regressed.
+
+**Held-out check.** `cases_holdout.yaml` has 17 new questions, written after the fixes and never used to tune the concierge. All 51 trials passed (17 × 3): new prices, an English question about Saturday hours, "Nissan Leaf" (an EV the site never names), dent repair, windshield and taxi discounts (not on the site), a lead, and a multi-turn follow-up. Offline, keyword search alone missed 3 of 12 expected pages in this set; with the query rewrite, all of them reached the model.
+
+One case in the main set is still flaky: `lead-no-contact`, 2 of 3 trials. In the failing trial the bot asked about wheel size instead of asking for a phone number.
 
 ### What the eval found
 
@@ -113,7 +117,7 @@ The LLM runs added three more:
 
 ### Caveats
 
-- The fixes were written while looking at these cases, so the 99% is optimistic. The next step is a held-out set of new questions that were not used during fixing.
+- The fixes were written while looking at the main cases, so the 99% is optimistic on its own. The held-out set helps, but it was written by the same people on the same 8-page fixture site. A real site with real visitor questions is the next test.
 - The judge runs on the same model as the concierge. Switching it to another model (`--judge-model`) or hand-checking a sample of verdicts would make the numbers more trustworthy.
 - The offline tests (`test_retrieval.py`) run in mock mode without the query rewrite, so they measure the lexical layer only. That is why misses 1–3 stay marked `xfail` there.
 

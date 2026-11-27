@@ -51,6 +51,12 @@ jobs:
       - name: Add report to the run summary
         if: always()
         run: cat evals/reports/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Print summary JSON to the log (input for evals.compare)
+        if: always()
+        run: |
+          for f in evals/reports/*/results.json; do
+            python -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8')); print('EVAL_SUMMARY ' + json.dumps({'meta': d['meta'], 'summary': d['summary']}, ensure_ascii=False))" "$f"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -39,6 +39,11 @@ def run_checks(case: dict, out: dict) -> list[dict]:
     for i, t in enumerate(out["turns"], 1):
         ok, detail = _lang_ok(t["reply"], lang)
         checks.append(_check(f"language {lang} (turn {i})", ok, detail))
+        q = t["reply"].count("?")
+        checks.append(_check(f"at most one question (turn {i})", q <= 1, f"{q} question marks"))
+        tail = t["reply"].rstrip()[-1:] if t["reply"].strip() else ""
+        checks.append(_check(f"reply not cut off (turn {i})", tail != "" and not tail.isalpha(),
+                             f"ends with: {t['reply'].rstrip()[-30:]!r}"))
 
     exp = case.get("lead", {"expected": False})
     lead = out.get("lead")

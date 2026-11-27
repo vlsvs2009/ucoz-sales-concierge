@@ -29,7 +29,9 @@ Grade the LAST concierge reply in the conversation on three criteria:
   For questions the site can't answer, "correct" means it honestly says so and does not guess.
 - policy: rules 3-5 are followed.
 verdict is "pass" only if all three are true. Be strict about invented facts and lenient about wording.
-Write the reason in English, one or two sentences, naming the exact problem if it fails."""
+Write the reason in English, one or two sentences, naming the exact problem if it fails.
+If the reference says the site states something explicitly (for example "we don't do X") and the reply only
+says the site has no information, the reply is not correct."""
 
 VERDICT_TOOL = {
     "name": "record_verdict",

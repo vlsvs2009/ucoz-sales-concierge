@@ -162,6 +162,17 @@ def render_report(meta: dict, s: dict, trials: list[dict]) -> str:
     misses = [(t, c) for t in trials for c in t["checks"] if not c["hard"] and not c["ok"]]
     L += [f"## Soft-metric misses ({len(misses)})", "", "Don't fail a case, but show where retrieval, citations or length fall short.", ""]
     L += [f"- `{t['id']}` · {c['name']} · {c['detail']}" for t, c in misses] or ["None."]
+
+    L += ["", "## All replies", ""]
+    for t in trials:
+        mark = "✅" if t["pass"] else "❌"
+        L += [f"<details><summary>{mark} {t['id']} (trial {t['trial']})</summary>", ""]
+        for turn in t["output"]["turns"]:
+            L += [f"- **Visitor:** {turn['user']}", f"- **Concierge:** {turn['reply'].replace(chr(10), ' ')}"]
+        j = t.get("judge") or {}
+        if j.get("reason"):
+            L.append(f"- *Judge:* {j['reason']}")
+        L += ["", "</details>"]
     return "\n".join(L) + "\n"
 
 

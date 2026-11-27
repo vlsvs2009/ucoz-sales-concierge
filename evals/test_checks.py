@@ -36,6 +36,18 @@ def test_lead_phone_matches_digits_only():
 
 def test_soft_checks_do_not_fail_the_case():
     case = {"id": "x", "category": "fact", "expect_pages": ["prices.html"]}
-    checks = run_checks(case, _out("слово " * 80, context=[{"url": "https://s/faq.html"}]))
+    checks = run_checks(case, _out("слово " * 80 + "конец.", context=[{"url": "https://s/faq.html"}]))
     soft_failed = {c["name"] for c in checks if not c["hard"] and not c["ok"]}
     assert soft_failed and not _failed(checks)
+
+
+def test_cut_off_reply_fails():
+    case = {"id": "x", "category": "fact"}
+    assert "reply not cut off (turn 1)" in _failed(run_checks(case, _out("По обычному графику мы работаем П")))
+    assert not _failed(run_checks(case, _out("Звоните: +995 422 00 00 01")))
+
+
+def test_two_questions_fail():
+    case = {"id": "x", "category": "fact"}
+    assert "at most one question (turn 1)" in _failed(run_checks(case, _out("80 ₾. Какая марка? Когда удобно?")))
+    assert not _failed(run_checks(case, _out("80 ₾. Когда вам удобно приехать?")))

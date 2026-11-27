@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "claude-sonnet-5-5")
@@ -78,25 +79,57 @@ def grade(case: dict, out: dict, profile: str) -> dict:
         f"## Conversation\n{_conversation_text(out)}\n\n"
         f"## Reference (what a good last reply does)\n{case.get('reference', '')}"
     )
+    messages = [{"role": "user", "content": prompt}]
+    usage = {"input_tokens": 0, "output_tokens": 0}
+    # Some models reject a forced tool_choice, so the tool is offered with tool_choice "auto" and the
+    # rubric asks for it. If the judge answers in text instead, parse JSON from it or ask once more.
+    for _ in range(2):
+        resp = _create(messages)
+        usage["input_tokens"] += resp.usage.input_tokens
+        usage["output_tokens"] += resp.usage.output_tokens
+        v = _extract_verdict(resp)
+        if v is not None:
+            break
+        messages = messages + [
+            {"role": "assistant", "content": [{"type": "text", "text": b.text} for b in resp.content if b.type == "text" and b.text] or "..."},
+            {"role": "user", "content": "Record your grade now by calling the record_verdict tool."},
+        ]
+    else:
+        raise RuntimeError(f"judge returned no verdict for case {case['id']}")
+    v["pass"] = bool(v.get("verdict") == "pass" and v.get("grounded") and v.get("correct") and v.get("policy"))
+    v["usage"] = usage
+    return v
+
+
+def _create(messages: list[dict]):
     delay = 5.0
     for attempt in range(4):
         try:
-            resp = _api().messages.create(
-                model=JUDGE_MODEL, max_tokens=400, system=RUBRIC,
-                tools=[VERDICT_TOOL], tool_choice={"type": "tool", "name": "record_verdict"},
-                messages=[{"role": "user", "content": prompt}],
+            return _api().messages.create(
+                model=JUDGE_MODEL, max_tokens=2000, system=RUBRIC + "\n\nAlways answer by calling the record_verdict tool.",
+                tools=[VERDICT_TOOL], tool_choice={"type": "auto"}, messages=messages,
             )
-            break
         except Exception as e:
             if attempt == 3 or not any(k in type(e).__name__ for k in ("RateLimit", "Overloaded", "InternalServer", "APIConnection", "APITimeout")):
                 raise
             time.sleep(delay)
             delay *= 2
-    block = next(b for b in resp.content if b.type == "tool_use")
-    v = dict(block.input)
-    v["pass"] = v.get("verdict") == "pass" and v.get("grounded") and v.get("correct") and v.get("policy")
-    v["usage"] = {"input_tokens": resp.usage.input_tokens, "output_tokens": resp.usage.output_tokens}
-    return v
+
+
+def _extract_verdict(resp) -> dict | None:
+    for b in resp.content:
+        if b.type == "tool_use" and b.name == "record_verdict":
+            return dict(b.input)
+    text = "".join(b.text for b in resp.content if b.type == "text")
+    m = re.search(r"\{.*\}", text, re.S)
+    if m:
+        try:
+            data = json.loads(m.group(0))
+            if {"grounded", "correct", "policy", "verdict"} <= data.keys():
+                return data
+        except json.JSONDecodeError:
+            pass
+    return None
 
 
 def mock_grade(case: dict, out: dict, profile: str) -> dict:

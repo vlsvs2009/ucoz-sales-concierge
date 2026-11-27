@@ -130,6 +130,8 @@ def render_report(meta: dict, s: dict, trials: list[dict]) -> str:
           f"| Replies within 60 words | {pct(s['length_ok'])} |",
           f"| Latency per reply, p50 / p95 | {s['latency_p50']:.1f} s / {s['latency_p95']:.1f} s |",
           f"| Concierge tokens: input / output / cache read | {tok.get('input_tokens', 0):,} / {tok.get('output_tokens', 0):,} / {tok.get('cache_read_input_tokens', 0):,} |",
+          *([f"| Query-rewrite tokens: input / output (errors) | {tok.get('rewrite_input_tokens', 0):,} / {tok.get('rewrite_output_tokens', 0):,} ({tok.get('rewrite_errors', 0)}) |"]
+            if tok.get("rewrite_input_tokens") or tok.get("rewrite_errors") else []),
           f"| Judge tokens: input / output | {jt.get('input_tokens', 0):,} / {jt.get('output_tokens', 0):,} |",
           "", "## By category", "", "| Category | Trials | Pass rate |", "|---|---|---|"]
     for c, v in s["by_category"].items():

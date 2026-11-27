@@ -11,6 +11,11 @@ MODEL = os.environ.get("MODEL", "claude-sonnet-4-5")
 MOCK = os.environ.get("LLM_MOCK", "0") == "1"
 MAX_HISTORY = 16  # messages kept in context
 TOP_K = int(os.environ.get("TOP_K", "8"))
+# 380 cut replies mid-word on newer models (eval case unk-holiday-hours); length is limited by the prompt instead.
+MAX_TOKENS = int(os.environ.get("MAX_TOKENS", "1024"))
+# Search-query rewrite with a fast model: Russian keywords + synonyms before BM25 (see _rewrite_query).
+QUERY_REWRITE = os.environ.get("QUERY_REWRITE", "1") == "1"
+QUERY_MODEL = os.environ.get("QUERY_MODEL", "claude-haiku-5-5")
 
 _client = None
 
@@ -52,14 +57,14 @@ def build_system(site: dict, profile: str) -> str:
 
 ## Железные правила (нарушать нельзя)
 1. Отвечай ТОЛЬКО на основе фрагментов сайта, которые тебе переданы в сообщении (блок «Фрагменты сайта»), профиля сайта и дополнительных знаний ниже. Ничего не выдумывай.
-2. Цены, сроки, гарантии, скидки, наличие, адреса и часы работы называй только если они дословно есть в переданных фрагментах. Если их нет — так и скажи: «На сайте нет точной информации об этом, уточню у менеджера — оставьте телефон» и предложи контакт.
+2. Цены, сроки, гарантии, скидки, наличие, адреса и часы работы называй только если они дословно есть в переданных фрагментах. Если их нет — так и скажи: «На сайте нет точной информации об этом, уточню у менеджера — оставьте телефон» и предложи контакт. Условия цены (что входит, что оплачивается отдельно) пересказывай так, как написано на сайте, и не добавляй своих примеров.
 3. Если фрагменты не относятся к вопросу или помечено, что контента по вопросу нет — честно скажи, что на сайте этого нет, и предложи связаться с менеджером. Не подменяй ответ общими знаниями.
 4. Не обещай ничего от имени компании сверх написанного на сайте. Не давай медицинских/юридических/финансовых советов.
 5. Когда используешь информацию из фрагмента, ставь в конце предложения ссылку вида [1], [2] — номер фрагмента.
 
 ## Как вести разговор
 - Тон: {cfg.get('tone', 'дружелюбный, деловой, кратко')}. Язык — язык посетителя (по умолчанию русский). Отвечай коротко: до 60 слов, 2–4 предложения, без заголовков и вступлений. Список — только когда перечисляешь 2–4 варианта товара/услуги, по одной строке на вариант.
-- Сначала отвечай на вопрос, потом задавай ОДИН уточняющий вопрос по квалификации. Не устраивай анкету.
+- Сначала отвечай на вопрос, потом задай ровно ОДИН уточняющий вопрос по квалификации: во всём ответе не больше одного знака «?». Не объединяй два вопроса в один через «и» или запятую. Не устраивай анкету.
 - Квалификация (что нужно выяснить по ходу):
 {qual}
 - Следующий шаг: {cfg.get('cta', 'предложить оставить телефон для связи с менеджером')}. Предлагай его, когда потребность понятна или когда ответить точно нельзя.
@@ -92,6 +97,28 @@ def _to_api_messages(history: list[dict], user_text: str, context: str) -> list[
     return msgs
 
 
+def _rewrite_query(site: dict, user_text: str, prev_user: str) -> tuple[str, dict]:
+    """Turns the visitor's message into Russian search keywords with synonyms, so BM25 also finds pages for
+    English questions ("diagnostics"), other word forms ("покрасить" vs "покраску") and brands the site never
+    names ("Tesla" -> "электромобиль"). Returns ("", {}) in mock mode or on any error: search then uses the raw text."""
+    if MOCK or not QUERY_REWRITE:
+        return "", {}
+    prompt = (
+        f"Сайт: «{site.get('name') or site['url']}».\n"
+        f"Предыдущее сообщение посетителя: {prev_user[:200] or '(нет)'}\n"
+        f"Сообщение посетителя: {user_text}\n\n"
+        "Перепиши сообщение в 5–12 русских ключевых слов для поиска по страницам этого сайта: существительные "
+        "в начальной форме, синонимы и общая категория (марка машины → тип машины, действие → название услуги). "
+        "Только слова через пробел, без пояснений."
+    )
+    try:
+        resp = client().messages.create(model=QUERY_MODEL, max_tokens=300, messages=[{"role": "user", "content": prompt}])
+        text = " ".join(b.text for b in resp.content if b.type == "text").strip()[:300]
+        return text, {"rewrite_input_tokens": resp.usage.input_tokens, "rewrite_output_tokens": resp.usage.output_tokens}
+    except Exception:  # search still works on the raw text; the counter shows up in usage
+        return "", {"rewrite_errors": 1}
+
+
 def _mock_reply(chunks: list[dict], user_text: str) -> str:
     if re.search(r"\+?\d[\d\s\-()]{8,}", user_text):
         return "MOCK: спасибо, контакт записал [lead]"
@@ -112,7 +139,8 @@ def chat(site_id: str, conversation_id: str | None, user_text: str, visitor_meta
     idx = retrieval.get_index(site_id)
     # query = current + previous user message (helps with short follow-ups like "а в субботу?")
     prev_user = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
-    chunks = idx.search(user_text + " " + prev_user[:200], k=TOP_K)
+    keywords, rewrite_usage = _rewrite_query(site, user_text, prev_user)
+    chunks = idx.search(" ".join(x for x in (user_text, prev_user[:200], keywords) if x), k=TOP_K)
     # keep only reasonably relevant ones (relative threshold)
     if chunks:
         top = chunks[0]["score"]
@@ -133,6 +161,7 @@ def chat(site_id: str, conversation_id: str | None, user_text: str, visitor_meta
         usage = {}
     else:
         reply_text, lead, usage = _run_claude(site, conv["id"], system, api_messages, history, on_text)
+        usage.update(rewrite_usage)
 
     cited = sorted({int(n) for grp in re.findall(r"\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]", reply_text) for n in re.split(r"\s*,\s*", grp)})
     sources, seen = [], set()
@@ -169,7 +198,7 @@ def _run_claude(site: dict, cid: str, system: str, messages: list[dict], history
     system_blocks = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
     final_text = ""
     for _ in range(3):
-        kwargs = dict(model=MODEL, max_tokens=380, system=system_blocks,
+        kwargs = dict(model=MODEL, max_tokens=MAX_TOKENS, system=system_blocks,
                       tools=[CAPTURE_LEAD_TOOL], messages=messages)
         if on_text:
             with client().messages.stream(**kwargs) as stream:

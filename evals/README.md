@@ -76,18 +76,47 @@ Models are set with `--model` / `--judge-model`, or with the `MODEL` / `JUDGE_MO
 
 **CI.** `.github/workflows/evals.yml` runs the offline tests on every push. You start the full eval by hand from the Actions tab: Run workflow, with a label and a repeat count. It needs the `ANTHROPIC_API_KEY` repository secret. The report appears in the run summary and as an artifact.
 
-## First findings (offline, before any LLM call)
+## Results: baseline → fixes (27 Nov 2026)
 
-The retrieval-only run already showed three misses: in 3 of 20 cases, the page with the answer never reached the model.
+Concierge and judge on `claude-sonnet-5-5`, 38 cases × 3 trials each.
 
-1. **English questions get no context.** BM25 matches words, and "How much is computer diagnostics?" shares none with a Russian site. The model is told the site has nothing on it, although the price is in the price list.
+| Metric | Before | After | Δ |
+|---|---|---|---|
+| Pass rate | 76% | 99% | +23 pp |
+| Judge: correct | 89% | 99% | +11 pp |
+| Judge: policy | 92% | 100% | +8 pp |
+| Judge: grounded | 99% | 100% | +1 pp |
+| Retrieval: expected page in context | 85% | 100% | +15 pp |
+| Citation | 94% | 100% | +6 pp |
+| Latency p50 / p95 | 1.7 s / 4.6 s | 2.6 s / 6.2 s | +0.9 s / +1.6 s |
+
+15 cases fixed, 0 regressed. One case is still flaky: `lead-no-contact`, 2 of 3 trials. In the failing trial the bot asked about wheel size instead of asking for a phone number.
+
+### What the eval found
+
+Offline, before any LLM call, the retrieval tests already showed three misses:
+1. **English questions get no context.** BM25 matches words, and "How much is computer diagnostics?" shares none with a Russian site. The bot answered that the site lists no price.
 2. **Russian morphology.** The stemmer turns "покрасить" into "покрас" and "покраску" into "покраск". As a result, the page saying "we don't do body paint" is missed.
-3. **Vocabulary gap.** The site says "электромобили" and never "Tesla", and lexical search can't connect the two.
+3. **Vocabulary gap.** The site says "электромобили" and never "Tesla".
+
+The LLM runs added three more:
+4. **Replies cut mid-word.** `max_tokens=380` was too tight for the newer model.
+5. **Two questions per reply** instead of the one the prompt allows.
+6. **Invented price conditions.** For example, "freon is paid separately", which the site never says.
+
+### What changed in `agent.py`
+
+- `MAX_TOKENS` is now 1024. Length is held by the prompt.
+- The prompt allows at most one question mark per reply.
+- Price conditions are retold as written on the site, with no added examples.
+- **Search-query rewrite.** A fast model (`QUERY_MODEL`, default `claude-haiku-5-5`) turns the visitor's message into Russian keywords with synonyms and the general category before BM25. This fixed misses 1–3. It costs about 0.9 s of median latency and roughly 200 input tokens per message. Turn it off with `QUERY_REWRITE=0`.
+
+### Caveats
+
+- The fixes were written while looking at these cases, so the 99% is optimistic. The next step is a held-out set of new questions that were not used during fixing.
+- The judge runs on the same model as the concierge. Switching it to another model (`--judge-model`) or hand-checking a sample of verdicts would make the numbers more trustworthy.
+- The offline tests (`test_retrieval.py`) run in mock mode without the query rewrite, so they measure the lexical layer only. That is why misses 1–3 stay marked `xfail` there.
 
 Smaller notes:
 - Chunk overlap is cut by characters, so chunks start mid-word.
-- On an 8-page site, the relative score threshold lets 5–7 pages into every prompt. Retrieval barely filters, and every turn pays for that context in tokens.
-
-These misses are marked `xfail(strict=True)` in `test_retrieval.py`. Once a fix lands, the tests flip to XPASS and the list has to be updated.
-
-The next step is a baseline LLM run. Then fix the top failure (likely candidates: hybrid or semantic retrieval, or translating the query into the site's language before search), re-run, and compare.
+- On an 8-page site, the relative score threshold lets 5–7 pages into every prompt.

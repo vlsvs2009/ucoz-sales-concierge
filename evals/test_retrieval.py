@@ -2,6 +2,8 @@
 
 Each case from cases.yaml that names expect_pages becomes one test. Known misses are marked xfail with
 the reason found by the eval; strict=True makes a fixed miss show up as XPASS, so the list stays honest.
+These tests run in mock mode, so they measure the lexical layer only: in production the three misses below
+are fixed by the search-query rewrite in agent._rewrite_query (see evals/README.md, Results).
 """
 from pathlib import Path
 

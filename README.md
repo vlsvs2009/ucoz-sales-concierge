@@ -18,6 +18,11 @@ uvicorn main:app --reload --port 8000
 ## Деплой на Railway
 
 Dockerfile в корне, `railway.json` с healthcheck. Переменные: `ANTHROPIC_API_KEY`, `ADMIN_TOKEN`, опционально `MODEL` (по умолчанию `claude-sonnet-4-5`), `DATA_DIR=/data` + volume на `/data` для SQLite.
+Опционально: `MAX_TOKENS` (1024), `QUERY_REWRITE` (1 — переписывать запрос перед поиском), `QUERY_MODEL` (`claude-haiku-5-5`).
+
+## Оценка качества (evals)
+
+Набор из 38 тест-кейсов, LLM-судья и отчёты «до/после» — в [`evals/`](evals/README.md).
 
 ## Установка виджета на uCoz
 

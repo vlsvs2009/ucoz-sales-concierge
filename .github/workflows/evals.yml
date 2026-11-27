@@ -14,6 +14,9 @@ on:
       model:
         description: "Model the concierge runs on"
         default: "claude-sonnet-5-5"
+      cases:
+        description: "Case file (evals/cases.yaml or evals/cases_holdout.yaml)"
+        default: "evals/cases.yaml"
 
 jobs:
   offline:
@@ -47,7 +50,8 @@ jobs:
           LABEL: ${{ inputs.label }}
           REPEATS: ${{ inputs.repeats }}
           MODEL: ${{ inputs.model }}
-        run: python -m evals.run --label "$LABEL" --repeats "$REPEATS" --model "$MODEL"
+          CASES: ${{ inputs.cases }}
+        run: python -m evals.run --label "$LABEL" --repeats "$REPEATS" --model "$MODEL" --cases "$CASES"
       - name: Add report to the run summary
         if: always()
         run: cat evals/reports/*/report.md >> "$GITHUB_STEP_SUMMARY" || true
